@@ -41,3 +41,39 @@ resources:
           spec:
             environment_version: "4"
             dependencies: []
+
+    insurance_data_processing:
+      name: insurance_data_processing
+
+      git_source:
+        git_url: https://github.com/Yamuna07/insurance-data-platform
+        git_provider: gitHub
+        git_branch: dev
+
+      tasks:
+        - task_key: bronze_profiling
+          spark_python_task:
+            python_file: src/insurance_data_platform/profiling/bronze_profiling.py
+            source: GIT
+          environment_key: default
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies: []
+
+  pipelines:
+    insurance_source_to_bronze:
+      name: insurance_source_to_bronze
+
+      catalog: general_insurance_dev
+      schema: bronze
+
+      serverless: true
+      edition: ADVANCED
+
+      libraries:
+        - glob:
+            include: ./src/insurance_data_platform/bronze/bronze_ingestion.py
+  
