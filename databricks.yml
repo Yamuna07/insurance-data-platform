@@ -1,0 +1,11 @@
+
+bundle:
+  name: insurance_data_platform
+
+workspace:
+  host: https://dbc-aed5fa95-af25.cloud.databricks.com
+
+targets:
+  dev:
+    default: true
+    mode: development
