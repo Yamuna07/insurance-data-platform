@@ -56,6 +56,11 @@ resources:
             python_file: src/insurance_data_platform/profiling/bronze_profiling.py
             source: GIT
           environment_key: default
+        - task_key: bronze_quality_checks
+          spark_python_task:
+            python_file: src/insurance_data_platform/quality/bronze_quality_checks.py
+            source: GIT
+          environment_key: default
 
       environments:
         - environment_key: default
