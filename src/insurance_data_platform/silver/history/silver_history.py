@@ -1,10 +1,10 @@
+
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
 
 CATALOG = "general_insurance_dev"
-BRONZE_SCHEMA = "bronze"
 
 # Entity -> (Business key, Sequence column)
 SCD2_TABLES = {
@@ -15,7 +15,6 @@ SCD2_TABLES = {
     "ref_fx_rates": (["currency", "month"], "_ingested_at"),
 }
 
-# Technical columns are not business attributes.
 TECHNICAL_COLUMNS = [
     "_rescued_data",
     "_source_file_path",
@@ -28,9 +27,9 @@ TECHNICAL_COLUMNS = [
 
 def build_scd2_history(entity, keys, sequence_column):
 
-    source_table = f"{CATALOG}.{BRONZE_SCHEMA}.{entity}"
+    source_table = f"{CATALOG}.bronze.{entity}"
 
-    # Batch read from Bronze
+    # Read complete Bronze history
     df = spark.read.table(source_table)
 
     # Validate required columns
@@ -43,18 +42,20 @@ def build_scd2_history(entity, keys, sequence_column):
 
     if missing_columns:
         raise ValueError(
-            f"{entity}: Missing columns {missing_columns}"
+            f"{entity}: Missing required columns: {missing_columns}"
         )
 
-    # Keep source business columns in the output.
-    # updated_date and snapshot_date are retained.
+    # Remove records with null keys or sequence
+    for column_name in required_columns:
+        df = df.filter(F.col(column_name).isNotNull())
+
+    # Business columns for final history table
     output_columns = [
         c for c in df.columns
         if c not in TECHNICAL_COLUMNS
     ]
 
-    # Sequence column is excluded from hash comparison.
-    # It is still retained in output if it is a business column.
+    # Columns used for business change detection
     hash_columns = [
         c for c in output_columns
         if c not in keys
@@ -63,46 +64,52 @@ def build_scd2_history(entity, keys, sequence_column):
 
     if not hash_columns:
         raise ValueError(
-            f"{entity}: No business attributes available for change detection"
+            f"{entity}: No business columns for change detection"
         )
 
-    # Remove records with null keys or sequence
-    for column_name in required_columns:
-        df = df.filter(F.col(column_name).isNotNull())
-
-    # Create temporary business hash
+    # Temporary hash for detecting business changes
     df = df.withColumn(
         "_business_hash",
         F.sha2(
             F.to_json(
-                F.struct(
-                    *[F.col(c) for c in hash_columns]
-                )
+                F.struct(*[F.col(c) for c in hash_columns])
             ),
             256
         )
     )
 
-    # Remove exact repeated records.
-    # Source file path and ingestion metadata do not create versions.
+    # Remove identical repeated records
     df = df.dropDuplicates(
         keys + [sequence_column] + output_columns
     )
 
-    # Order each entity's records by sequence
+    # Check for conflicting records with same key and sequence
+    conflict_window = (
+        Window
+        .partitionBy(*(keys + [sequence_column]))
+    )
+
+    df = df.withColumn(
+        "_hash_count",
+        F.countDistinct("_business_hash").over(conflict_window)
+    )
+
+    df = df.filter(F.col("_hash_count") == 1)
+
+    # Order records by business key and sequence
     history_window = (
         Window
         .partitionBy(*keys)
         .orderBy(F.col(sequence_column).asc())
     )
 
-    # Get previous business hash
+    # Compare with previous business record
     df = df.withColumn(
         "_previous_hash",
         F.lag("_business_hash").over(history_window)
     )
 
-    # Keep the first record and actual business changes only
+    # Keep first record and actual business changes
     changes = df.filter(
         F.col("_previous_hash").isNull()
         | (
@@ -111,13 +118,13 @@ def build_scd2_history(entity, keys, sequence_column):
         )
     )
 
-    # SCD Type 2 start date
+    # SCD Type 2 valid_from
     changes = changes.withColumn(
         "valid_from",
         F.col(sequence_column)
     )
 
-    # Find the next version start date
+    # Find next version's start date
     version_window = (
         Window
         .partitionBy(*keys)
@@ -129,28 +136,26 @@ def build_scd2_history(entity, keys, sequence_column):
         F.lead("valid_from").over(version_window)
     )
 
-    # Current version = TRUE
-    # Historical version = FALSE
+    # Current record = TRUE
+    # Historical record = FALSE
     changes = changes.withColumn(
         "is_current",
         F.col("valid_to").isNull()
     )
 
-    # Do not expose temporary hash columns
+    # Final output: no temporary hash columns
     final_columns = (
         output_columns
         + ["valid_from", "valid_to", "is_current"]
     )
 
-    final_df = changes.select(
+    return changes.select(
         *[F.col(c) for c in final_columns]
     )
 
-    return final_df
-
 
 # --------------------------------------------------
-# 1. POLICIES  (final names — no _scd2 suffix)
+# 1. POLICIES
 # --------------------------------------------------
 
 @dp.materialized_view(
