@@ -1,10 +1,9 @@
 
+from pyspark import pipelines as dp
 from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 
 CATALOG = "general_insurance_dev"
-
 
 # Entity -> (Business key, Sequence column)
 SCD2_TABLES = {
@@ -16,7 +15,7 @@ SCD2_TABLES = {
 }
 
 
-# Technical columns should not determine business changes
+# Technical columns should not create new business history versions
 TECHNICAL_COLUMNS = [
     "_rescued_data",
     "_source_file_path",
@@ -24,23 +23,14 @@ TECHNICAL_COLUMNS = [
 ]
 
 
-def create_history(table, keys, seq):
+def prepare_source(table, keys, seq):
 
     source_table = f"{CATALOG}.bronze.{table}"
-    target_table = f"{CATALOG}.silver.his_{table}"
 
-    print(f"\nProcessing {table}")
+    # Read Bronze as a streaming source
+    df = spark.readStream.table(source_table)
 
-    # --------------------------------------------------
-    # 1. Read Bronze table
-    # --------------------------------------------------
-
-    df = spark.read.table(source_table)
-
-    # --------------------------------------------------
-    # 2. Validate required columns
-    # --------------------------------------------------
-
+    # Validate required columns
     required_columns = keys + [seq]
 
     missing_columns = [
@@ -50,202 +40,175 @@ def create_history(table, keys, seq):
 
     if missing_columns:
         raise ValueError(
-            f"{table}: Missing columns {missing_columns}"
+            f"{table}: Missing required columns: {missing_columns}"
         )
 
-    # Remove previously generated history columns if present
-    df = df.drop(
-        "valid_from",
-        "valid_to",
-        "is_current"
-    )
-
-    # Remove records without business keys or sequence
-    df = df.dropna(subset=keys + [seq])
-
-    # --------------------------------------------------
-    # 3. Identify business columns
-    # --------------------------------------------------
-
+    # Identify business columns
     business_columns = [
         c for c in df.columns
         if c not in TECHNICAL_COLUMNS
         and c != seq
+        and c not in ["valid_from", "valid_to", "is_current"]
     ]
 
-    # --------------------------------------------------
-    # 4. Remove identical duplicate records
-    # --------------------------------------------------
-    # Same business key + same sequence +
-    # same business values = keep only ONE record.
-    #
-    # Technical columns are excluded from comparison.
-    # Example: source file path can be different,
-    # but business data can still be identical.
-
+    # Remove identical business records.
+    # Different source file paths do not make a new business record.
     dedup_columns = list(dict.fromkeys(
         keys + [seq] + business_columns
     ))
 
-    before_count = df.count()
-
     df = df.dropDuplicates(dedup_columns)
 
-    after_count = df.count()
-
-    print(
-        f"{table}: Removed {before_count - after_count} "
-        f"identical duplicate records"
-    )
-
-    # --------------------------------------------------
-    # 5. Check remaining conflicting records
-    # --------------------------------------------------
-    # Same key + same sequence but different business
-    # values should NOT be randomly selected.
-
-    conflicts = (
-        df.groupBy(*(keys + [seq]))
-          .count()
-          .filter(F.col("count") > 1)
-          .limit(1)
-          .collect()
-    )
-
-    if conflicts:
-        raise ValueError(
-            f"{table}: Different business records have "
-            f"the same business key and sequence value. "
-            f"Resolve these conflicts first. "
-            f"Example: {conflicts[0].asDict()}"
-        )
-
-    # --------------------------------------------------
-    # 6. Create hash for business data
-    # --------------------------------------------------
-
-    if business_columns:
-
-        df = df.withColumn(
-            "__row_hash",
-            F.sha2(
-                F.to_json(
-                    F.struct(*[
-                        F.col(c) for c in business_columns
-                    ])
-                ),
-                256
-            )
-        )
-
-    else:
-
-        df = df.withColumn(
-            "__row_hash",
-            F.lit("NO_BUSINESS_COLUMNS")
-        )
-
-    # --------------------------------------------------
-    # 7. Convert sequence to timestamp
-    # --------------------------------------------------
-
-    df = df.withColumn(
-        "__sequence",
-        F.col(seq).cast("timestamp")
-    )
-
-    # --------------------------------------------------
-    # 8. Order versions for each business key
-    # --------------------------------------------------
-
-    history_window = (
-        Window
-        .partitionBy(*keys)
-        .orderBy(F.col("__sequence").asc())
-    )
-
-    # --------------------------------------------------
-    # 9. Compare current business data with previous
-    # --------------------------------------------------
-
-    df = df.withColumn(
-        "__previous_hash",
-        F.lag("__row_hash").over(history_window)
-    )
-
-    # Keep first version and changed versions only
-    df = df.filter(
-        F.col("__previous_hash").isNull()
-        | (
-            F.col("__row_hash")
-            != F.col("__previous_hash")
-        )
-    )
-
-    # --------------------------------------------------
-    # 10. Set valid_from
-    # --------------------------------------------------
-
-    df = df.withColumn(
-        "valid_from",
-        F.col("__sequence")
-    )
-
-    # --------------------------------------------------
-    # 11. Set valid_to
-    # --------------------------------------------------
-
-    df = df.withColumn(
-        "valid_to",
-        F.lead("valid_from").over(history_window)
-    )
-
-    # --------------------------------------------------
-    # 12. Set is_current
-    # --------------------------------------------------
-
-    df = df.withColumn(
-        "is_current",
-        F.when(F.col("valid_to").isNull(), 1)
-         .otherwise(0)
-    )
-
-    # --------------------------------------------------
-    # 13. Remove internal processing columns
-    # --------------------------------------------------
-
-    df = df.drop(
-        "__row_hash",
-        "__previous_hash",
-        "__sequence"
-    )
-
-    # --------------------------------------------------
-    # 14. Write one physical history table
-    # --------------------------------------------------
-
-    (
-        df.write
-          .format("delta")
-          .mode("overwrite")
-          .option("overwriteSchema", "true")
-          .saveAsTable(target_table)
-    )
-
-    print(f"Successfully created {target_table}")
+    return df
 
 
-# ------------------------------------------------------
-# 15. Execute all five entities
-# ------------------------------------------------------
+# --------------------------------------------------
+# 1. POLICIES
+# --------------------------------------------------
 
-for table, (keys, seq) in SCD2_TABLES.items():
+@dp.temporary_view(name="stg_policies_history")
+def stg_policies_history():
 
-    create_history(
-        table=table,
-        keys=keys,
-        seq=seq
+    return prepare_source(
+        "policies",
+        ["policy_id"],
+        "_ingested_at"
     )
 
 
-print("\nAll Silver History tables created successfully!")
+dp.create_streaming_table(name="his_policies")
+
+dp.create_auto_cdc_flow(
+    target="his_policies",
+    source="stg_policies_history",
+    keys=["policy_id"],
+    sequence_by=F.col("_ingested_at"),
+    stored_as_scd_type="2",
+    track_history_except_column_list=[
+        "_rescued_data",
+        "_source_file_path",
+        "_ingested_at"
+    ]
+)
+
+
+# --------------------------------------------------
+# 2. CLIENTS
+# --------------------------------------------------
+
+@dp.temporary_view(name="stg_clients_history")
+def stg_clients_history():
+
+    return prepare_source(
+        "clients",
+        ["client_id"],
+        "updated_date"
+    )
+
+
+dp.create_streaming_table(name="his_clients")
+
+dp.create_auto_cdc_flow(
+    target="his_clients",
+    source="stg_clients_history",
+    keys=["client_id"],
+    sequence_by=F.col("updated_date"),
+    stored_as_scd_type="2",
+    track_history_except_column_list=[
+        "_rescued_data",
+        "_source_file_path",
+        "_ingested_at",
+        "updated_date"
+    ]
+)
+
+
+# --------------------------------------------------
+# 3. BROKERS
+# --------------------------------------------------
+
+@dp.temporary_view(name="stg_brokers_history")
+def stg_brokers_history():
+
+    return prepare_source(
+        "brokers",
+        ["broker_id"],
+        "snapshot_date"
+    )
+
+
+dp.create_streaming_table(name="his_brokers")
+
+dp.create_auto_cdc_flow(
+    target="his_brokers",
+    source="stg_brokers_history",
+    keys=["broker_id"],
+    sequence_by=F.col("snapshot_date"),
+    stored_as_scd_type="2",
+    track_history_except_column_list=[
+        "_rescued_data",
+        "_source_file_path",
+        "_ingested_at",
+        "snapshot_date"
+    ]
+)
+
+
+# --------------------------------------------------
+# 4. UNDERWRITERS
+# --------------------------------------------------
+
+@dp.temporary_view(name="stg_underwriters_history")
+def stg_underwriters_history():
+
+    return prepare_source(
+        "underwriters",
+        ["user_id"],
+        "_ingested_at"
+    )
+
+
+dp.create_streaming_table(name="his_underwriters")
+
+dp.create_auto_cdc_flow(
+    target="his_underwriters",
+    source="stg_underwriters_history",
+    keys=["user_id"],
+    sequence_by=F.col("_ingested_at"),
+    stored_as_scd_type="2",
+    track_history_except_column_list=[
+        "_rescued_data",
+        "_source_file_path",
+        "_ingested_at"
+    ]
+)
+
+
+# --------------------------------------------------
+# 5. REF FX RATES
+# --------------------------------------------------
+
+@dp.temporary_view(name="stg_ref_fx_rates_history")
+def stg_ref_fx_rates_history():
+
+    return prepare_source(
+        "ref_fx_rates",
+        ["currency", "month"],
+        "_ingested_at"
+    )
+
+
+dp.create_streaming_table(name="his_ref_fx_rates")
+
+dp.create_auto_cdc_flow(
+    target="his_ref_fx_rates",
+    source="stg_ref_fx_rates_history",
+    keys=["currency", "month"],
+    sequence_by=F.col("_ingested_at"),
+    stored_as_scd_type="2",
+    track_history_except_column_list=[
+        "_rescued_data",
+        "_source_file_path",
+        "_ingested_at"
+    ]
+)
