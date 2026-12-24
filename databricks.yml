@@ -81,4 +81,16 @@ resources:
       libraries:
         - glob:
             include: ./src/insurance_data_platform/bronze/bronze_ingestion.py
-  
+    
+    insurance_bronze_to_silver_gold:
+      name: insurance_bronze_to_silver_gold
+
+      catalog: general_insurance_dev
+      schema: silver
+
+      serverless: true
+      edition: ADVANCED
+
+      libraries:
+        - glob:
+            include: ./src/insurance_data_platform/silver/history/silver_history.py
