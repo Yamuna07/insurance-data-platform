@@ -1,19 +1,38 @@
 
+from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-CATALOG = "general_insurance_dev"
-SILVER_SCHEMA = "silver"
 
-# Entity -> (Business key, Sequence column)
+CATALOG = "general_insurance_dev"
+BRONZE_SCHEMA = "bronze"
+
+# Temporary output names.
+# Use these until the existing STREAMING_TABLE names are migrated.
 SCD2_TABLES = {
-    "policies": (["policy_id"], "_ingested_at"),
-    "clients": (["client_id"], "updated_date"),
-    "brokers": (["broker_id"], "snapshot_date"),
-    "underwriters": (["user_id"], "_ingested_at"),
-    "ref_fx_rates": (["currency", "month"], "_ingested_at"),
+    "policies": (
+        ["policy_id"],
+        "_ingested_at"
+    ),
+    "clients": (
+        ["client_id"],
+        "updated_date"
+    ),
+    "brokers": (
+        ["broker_id"],
+        "snapshot_date"
+    ),
+    "underwriters": (
+        ["user_id"],
+        "_ingested_at"
+    ),
+    "ref_fx_rates": (
+        ["currency", "month"],
+        "_ingested_at"
+    ),
 }
 
+# Technical columns are not business attributes.
 TECHNICAL_COLUMNS = [
     "_rescued_data",
     "_source_file_path",
@@ -26,108 +45,96 @@ TECHNICAL_COLUMNS = [
 
 def build_scd2_history(entity, keys, sequence_column):
 
-    source_table = f"{CATALOG}.bronze.{entity}"
-    target_table = f"{CATALOG}.{SILVER_SCHEMA}.his_{entity}"
+    source_table = f"{CATALOG}.{BRONZE_SCHEMA}.{entity}"
 
-    print(f"Processing: {source_table}")
-
-    # Read complete Bronze history as a batch
+    # Batch read from Bronze
     df = spark.read.table(source_table)
 
     # Validate required columns
-    required = keys + [sequence_column]
+    required_columns = keys + [sequence_column]
 
-    missing = [c for c in required if c not in df.columns]
+    missing_columns = [
+        c for c in required_columns
+        if c not in df.columns
+    ]
 
-    if missing:
+    if missing_columns:
         raise ValueError(
-            f"{entity}: Missing required columns: {missing}"
+            f"{entity}: Missing columns {missing_columns}"
         )
 
-    # Business columns exclude technical and sequence columns
-    business_columns = [
+    # Keep source business columns in the output.
+    # updated_date and snapshot_date are retained.
+    output_columns = [
         c for c in df.columns
         if c not in TECHNICAL_COLUMNS
+    ]
+
+    # Sequence column is excluded from hash comparison.
+    # It is still retained in output if it is a business column.
+    hash_columns = [
+        c for c in output_columns
+        if c not in keys
         and c != sequence_column
     ]
 
-    if not business_columns:
+    if not hash_columns:
         raise ValueError(
-            f"{entity}: No business columns found"
+            f"{entity}: No business attributes available for change detection"
         )
 
-    # Reject records without keys or sequence values
-    invalid = df.filter(
-        F.expr(
-            " OR ".join(
-                [f"`{c}` IS NULL" for c in keys + [sequence_column]]
-            )
-        )
-    )
+    # Remove records with null keys or sequence
+    for column_name in required_columns:
+        df = df.filter(F.col(column_name).isNotNull())
 
-    if invalid.limit(1).count() > 0:
-        raise ValueError(
-            f"{entity}: Null business key or sequence value found"
-        )
-
-    # Create a hash from business data.
-    # Technical metadata does not create a new version.
+    # Create temporary business hash
     df = df.withColumn(
         "_business_hash",
         F.sha2(
             F.to_json(
-                F.struct(*[F.col(c) for c in business_columns])
+                F.struct(
+                    *[F.col(c) for c in hash_columns]
+                )
             ),
             256
         )
     )
 
-    # Same key + same sequence must not contain conflicting data
-    conflicts = (
-        df.groupBy(*(keys + [sequence_column]))
-        .agg(
-            F.countDistinct("_business_hash").alias("versions")
-        )
-        .filter(F.col("versions") > 1)
-    )
-
-    if conflicts.limit(1).count() > 0:
-        raise ValueError(
-            f"{entity}: Conflicting records found for the same "
-            f"business key and sequence. Investigate Bronze data."
-        )
-
-    # Remove identical repeated records
+    # Remove exact repeated records.
+    # Source file path and ingestion metadata do not create versions.
     df = df.dropDuplicates(
-        keys + [sequence_column] + business_columns
+        keys + [sequence_column] + output_columns
     )
 
-    # Order records for each business key
+    # Order each entity's records by sequence
     history_window = (
         Window
         .partitionBy(*keys)
         .orderBy(F.col(sequence_column).asc())
     )
 
-    # Compare each record with its previous version
+    # Get previous business hash
     df = df.withColumn(
         "_previous_hash",
         F.lag("_business_hash").over(history_window)
     )
 
-    # Keep only the first record and actual business changes
+    # Keep the first record and actual business changes only
     changes = df.filter(
         F.col("_previous_hash").isNull()
-        | (F.col("_business_hash") != F.col("_previous_hash"))
+        | (
+            F.col("_business_hash")
+            != F.col("_previous_hash")
+        )
     )
 
-    # Create valid_from
+    # SCD Type 2 start date
     changes = changes.withColumn(
         "valid_from",
         F.col(sequence_column)
     )
 
-    # Find the next version's start date
+    # Find the next version start date
     version_window = (
         Window
         .partitionBy(*keys)
@@ -139,40 +146,106 @@ def build_scd2_history(entity, keys, sequence_column):
         F.lead("valid_from").over(version_window)
     )
 
-    # Current record has no next version
+    # Current version = TRUE
+    # Historical version = FALSE
     changes = changes.withColumn(
         "is_current",
         F.col("valid_to").isNull()
     )
 
-    # Final physical history table
+    # Do not expose temporary hash columns
+    final_columns = (
+        output_columns
+        + ["valid_from", "valid_to", "is_current"]
+    )
+
     final_df = changes.select(
-        *[F.col(c) for c in business_columns],
-        F.col("valid_from"),
-        F.col("valid_to"),
-        F.col("is_current")
+        *[F.col(c) for c in final_columns]
     )
 
-    # Full rebuild from Bronze history
-    (
-        final_df.write
-        .format("delta")
-        .mode("overwrite")
-        .option("overwriteSchema", "true")
-        .saveAsTable(target_table)
+    return final_df
+
+
+# --------------------------------------------------
+# 1. POLICIES
+# --------------------------------------------------
+
+@dp.materialized_view(
+    name="his_policies_scd2",
+    comment="Policies SCD Type 2 history"
+)
+def his_policies_scd2():
+
+    return build_scd2_history(
+        "policies",
+        ["policy_id"],
+        "_ingested_at"
     )
 
-    print(f"Completed: {target_table}")
-    print(f"History records: {final_df.count()}")
 
+# --------------------------------------------------
+# 2. CLIENTS
+# --------------------------------------------------
 
-# Build SCD Type 2 history for all entities
-for entity, (keys, sequence_column) in SCD2_TABLES.items():
+@dp.materialized_view(
+    name="his_clients_scd2",
+    comment="Clients SCD Type 2 history"
+)
+def his_clients_scd2():
 
-    build_scd2_history(
-        entity,
-        keys,
-        sequence_column
+    return build_scd2_history(
+        "clients",
+        ["client_id"],
+        "updated_date"
     )
 
-print("All SCD Type 2 history tables created successfully.")
+
+# --------------------------------------------------
+# 3. BROKERS
+# --------------------------------------------------
+
+@dp.materialized_view(
+    name="his_brokers_scd2",
+    comment="Brokers SCD Type 2 history"
+)
+def his_brokers_scd2():
+
+    return build_scd2_history(
+        "brokers",
+        ["broker_id"],
+        "snapshot_date"
+    )
+
+
+# --------------------------------------------------
+# 4. UNDERWRITERS
+# --------------------------------------------------
+
+@dp.materialized_view(
+    name="his_underwriters_scd2",
+    comment="Underwriters SCD Type 2 history"
+)
+def his_underwriters_scd2():
+
+    return build_scd2_history(
+        "underwriters",
+        ["user_id"],
+        "_ingested_at"
+    )
+
+
+# --------------------------------------------------
+# 5. REF FX RATES
+# --------------------------------------------------
+
+@dp.materialized_view(
+    name="his_ref_fx_rates_scd2",
+    comment="FX rates SCD Type 2 history"
+)
+def his_ref_fx_rates_scd2():
+
+    return build_scd2_history(
+        "ref_fx_rates",
+        ["currency", "month"],
+        "_ingested_at"
+    )
