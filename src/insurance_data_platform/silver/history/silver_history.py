@@ -1,4 +1,3 @@
-
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
@@ -7,29 +6,13 @@ from pyspark.sql.window import Window
 CATALOG = "general_insurance_dev"
 BRONZE_SCHEMA = "bronze"
 
-# Temporary output names.
-# Use these until the existing STREAMING_TABLE names are migrated.
+# Entity -> (Business key, Sequence column)
 SCD2_TABLES = {
-    "policies": (
-        ["policy_id"],
-        "_ingested_at"
-    ),
-    "clients": (
-        ["client_id"],
-        "updated_date"
-    ),
-    "brokers": (
-        ["broker_id"],
-        "snapshot_date"
-    ),
-    "underwriters": (
-        ["user_id"],
-        "_ingested_at"
-    ),
-    "ref_fx_rates": (
-        ["currency", "month"],
-        "_ingested_at"
-    ),
+    "policies": (["policy_id"], "_ingested_at"),
+    "clients": (["client_id"], "updated_date"),
+    "brokers": (["broker_id"], "snapshot_date"),
+    "underwriters": (["user_id"], "_ingested_at"),
+    "ref_fx_rates": (["currency", "month"], "_ingested_at"),
 }
 
 # Technical columns are not business attributes.
@@ -167,14 +150,14 @@ def build_scd2_history(entity, keys, sequence_column):
 
 
 # --------------------------------------------------
-# 1. POLICIES
+# 1. POLICIES  (final names — no _scd2 suffix)
 # --------------------------------------------------
 
 @dp.materialized_view(
-    name="his_policies_scd2",
+    name="his_policies",
     comment="Policies SCD Type 2 history"
 )
-def his_policies_scd2():
+def his_policies():
 
     return build_scd2_history(
         "policies",
@@ -188,10 +171,10 @@ def his_policies_scd2():
 # --------------------------------------------------
 
 @dp.materialized_view(
-    name="his_clients_scd2",
+    name="his_clients",
     comment="Clients SCD Type 2 history"
 )
-def his_clients_scd2():
+def his_clients():
 
     return build_scd2_history(
         "clients",
@@ -205,10 +188,10 @@ def his_clients_scd2():
 # --------------------------------------------------
 
 @dp.materialized_view(
-    name="his_brokers_scd2",
+    name="his_brokers",
     comment="Brokers SCD Type 2 history"
 )
-def his_brokers_scd2():
+def his_brokers():
 
     return build_scd2_history(
         "brokers",
@@ -222,10 +205,10 @@ def his_brokers_scd2():
 # --------------------------------------------------
 
 @dp.materialized_view(
-    name="his_underwriters_scd2",
+    name="his_underwriters",
     comment="Underwriters SCD Type 2 history"
 )
-def his_underwriters_scd2():
+def his_underwriters():
 
     return build_scd2_history(
         "underwriters",
@@ -239,10 +222,10 @@ def his_underwriters_scd2():
 # --------------------------------------------------
 
 @dp.materialized_view(
-    name="his_ref_fx_rates_scd2",
+    name="his_ref_fx_rates",
     comment="FX rates SCD Type 2 history"
 )
-def his_ref_fx_rates_scd2():
+def his_ref_fx_rates():
 
     return build_scd2_history(
         "ref_fx_rates",
