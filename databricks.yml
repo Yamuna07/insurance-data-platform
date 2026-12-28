@@ -103,3 +103,5 @@ resources:
         
         - glob:
             include: ./src/insurance_data_platform/gold/gold_analytics.py
+        - glob:
+            include: ./src/insurance_data_platform/consumption/powerbi_views.py
