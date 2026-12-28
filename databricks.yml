@@ -97,3 +97,6 @@ resources:
         
         - glob:
             include: ./src/insurance_data_platform/silver/staging/silver_staging.py
+        
+        - glob:
+            include: ./src/insurance_data_platform/silver/transformations/silver_transformations.py
