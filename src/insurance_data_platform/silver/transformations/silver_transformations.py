@@ -277,8 +277,8 @@ def add_policy_found(df):
 # 1. POLICIES
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_policies")
-def trf_policies():
+@dp.materialized_view(name=f"{SILVER}.tsf_policies")
+def tsf_policies():
 
     return (
         stg("policies")
@@ -297,8 +297,8 @@ def trf_policies():
 # 2. CLIENTS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_clients")
-def trf_clients():
+@dp.materialized_view(name=f"{SILVER}.tsf_clients")
+def tsf_clients():
 
     return stg("clients")
 
@@ -307,8 +307,8 @@ def trf_clients():
 # 3. BROKERS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_brokers")
-def trf_brokers():
+@dp.materialized_view(name=f"{SILVER}.tsf_brokers")
+def tsf_brokers():
 
     return stg("brokers")
 
@@ -317,8 +317,8 @@ def trf_brokers():
 # 4. UNDERWRITERS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_underwriters")
-def trf_underwriters():
+@dp.materialized_view(name=f"{SILVER}.tsf_underwriters")
+def tsf_underwriters():
 
     d = stg("underwriters")
 
@@ -350,8 +350,8 @@ def trf_underwriters():
 # 5. FX REFERENCE
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_fx_rates")
-def trf_ref_fx_rates():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_fx_rates")
+def tsf_ref_fx_rates():
 
     return stg("ref_fx_rates")
 
@@ -360,8 +360,8 @@ def trf_ref_fx_rates():
 # 6. CLAIMS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_claims")
-def trf_claims():
+@dp.materialized_view(name=f"{SILVER}.tsf_claims")
+def tsf_claims():
 
     d = with_gbp(
         stg("claims"),
@@ -376,8 +376,8 @@ def trf_claims():
 # 7. QUOTES
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_quotes")
-def trf_quotes():
+@dp.materialized_view(name=f"{SILVER}.tsf_quotes")
+def tsf_quotes():
 
     return with_gbp(
         stg("quotes"),
@@ -390,8 +390,8 @@ def trf_quotes():
 # 8. SUBMISSIONS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_submissions")
-def trf_submissions():
+@dp.materialized_view(name=f"{SILVER}.tsf_submissions")
+def tsf_submissions():
 
     d = (
         stg("submissions")
@@ -459,8 +459,8 @@ def trf_submissions():
 # 9. PREMIUM TRANSACTIONS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_premium_transactions")
-def trf_premium_transactions():
+@dp.materialized_view(name=f"{SILVER}.tsf_premium_transactions")
+def tsf_premium_transactions():
 
     d = stg("premium_transactions")
 
@@ -494,8 +494,8 @@ def trf_premium_transactions():
 # 10. SUBMISSION HISTORY
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_submission_history")
-def trf_submission_history():
+@dp.materialized_view(name=f"{SILVER}.tsf_submission_history")
+def tsf_submission_history():
 
     return map_stage(
         stg("submission_history")
@@ -535,9 +535,9 @@ def monthly_report(name):
 
 
 @dp.materialized_view(
-    name=f"{SILVER}.trf_monthly_policy_report"
+    name=f"{SILVER}.tsf_monthly_policy_report"
 )
-def trf_monthly_policy_report():
+def tsf_monthly_policy_report():
 
     legacy = monthly_report(
         "monthly_policy_report_legacy"
@@ -556,8 +556,8 @@ def trf_monthly_policy_report():
 # 13. REFERENCE COUNTRIES
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_countries")
-def trf_ref_countries():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_countries")
+def tsf_ref_countries():
 
     return stg("ref_countries")
 
@@ -566,8 +566,8 @@ def trf_ref_countries():
 # 14. REFERENCE DEPARTMENTS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_departments")
-def trf_ref_departments():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_departments")
+def tsf_ref_departments():
 
     return stg("ref_departments")
 
@@ -576,8 +576,8 @@ def trf_ref_departments():
 # 15. REFERENCE INDUSTRIES
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_industries")
-def trf_ref_industries():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_industries")
+def tsf_ref_industries():
 
     return stg("ref_industries")
 
@@ -586,8 +586,8 @@ def trf_ref_industries():
 # 16. REFERENCE PRODUCTS
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_products")
-def trf_ref_products():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_products")
+def tsf_ref_products():
 
     return stg("ref_products")
 
@@ -596,7 +596,7 @@ def trf_ref_products():
 # 17. REFERENCE STAGE MAP
 # =========================================================
 
-@dp.materialized_view(name=f"{SILVER}.trf_ref_stage_map")
-def trf_ref_stage_map():
+@dp.materialized_view(name=f"{SILVER}.tsf_ref_stage_map")
+def tsf_ref_stage_map():
 
     return stg("ref_stage_map")
