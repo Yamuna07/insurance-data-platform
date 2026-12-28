@@ -5,6 +5,12 @@ CATALOG = "general_insurance_dev"
 GOLD = f"{CATALOG}.gold"
 SILVER = f"{CATALOG}.silver"
 
+
+# Helper function to read Silver TSF tables
+def tsf(table_name):
+    return spark.read.table(f"{SILVER}.tsf_{table_name}")
+
+
 # 1. DIM POLICY
 @dp.materialized_view(name=f"{GOLD}.dim_policy")
 def dim_policy():
