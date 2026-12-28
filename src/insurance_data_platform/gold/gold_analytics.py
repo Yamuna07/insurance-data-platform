@@ -1,6 +1,10 @@
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 
+CATALOG = "general_insurance_dev"
+GOLD = f"{CATALOG}.gold"
+SILVER = f"{CATALOG}.silver"
+
 # 1. DIM POLICY
 @dp.materialized_view(name=f"{GOLD}.dim_policy")
 def dim_policy():
