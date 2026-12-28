@@ -1,21 +1,69 @@
 
 # ============================================================
 # POWER BI CONSUMPTION VIEWS
-# Creates reporting views for Power BI consumption.
-# Source: Gold layer
-# Target: Consumption schema
+# Creates 10 reporting views for Power BI / Databricks AI-BI.
+# Source : Gold layer
+# Target : Consumption schema
+# Execution: Normal Databricks Job (NOT Lakeflow Pipeline)
 # ============================================================
 
 CATALOG = "general_insurance_dev"
 GOLD = f"{CATALOG}.gold"
 CONSUMPTION = f"{CATALOG}.consumption"
 
-# Create Consumption schema if it does not exist
-spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CONSUMPTION}")
+
+# ============================================================
+# 1. VALIDATE CONSUMPTION SCHEMA
+# ============================================================
+
+schema_check = spark.sql(
+    f"SHOW SCHEMAS IN {CATALOG} LIKE 'consumption'"
+).collect()
+
+if not schema_check:
+    raise ValueError(
+        f"Schema {CONSUMPTION} does not exist. "
+        "Create it through your infrastructure setup job first."
+    )
+
+print(f"Validated schema: {CONSUMPTION}")
 
 
 # ============================================================
-# 1. PREMIUM REPORTING VIEW
+# 2. VALIDATE GOLD SOURCE TABLES
+# ============================================================
+
+SOURCE_TABLES = [
+    "fact_premium_transactions",
+    "fact_claims",
+    "fact_submissions",
+    "fact_quotes",
+    "fact_submission_history",
+    "fact_monthly_policy_report",
+    "dim_policy",
+    "dim_broker",
+    "dim_client",
+    "dim_department",
+    "dim_underwriter"
+]
+
+missing_tables = [
+    table_name
+    for table_name in SOURCE_TABLES
+    if not spark.catalog.tableExists(f"{GOLD}.{table_name}")
+]
+
+if missing_tables:
+    raise ValueError(
+        f"Missing Gold tables: {missing_tables}. "
+        "Run the Gold pipeline successfully before Consumption."
+    )
+
+print("All required Gold source tables are available.")
+
+
+# ============================================================
+# 3. PREMIUM REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -72,7 +120,7 @@ LEFT JOIN {GOLD}.dim_department d
 
 
 # ============================================================
-# 2. CLAIMS REPORTING VIEW
+# 4. CLAIMS REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -124,7 +172,7 @@ LEFT JOIN {GOLD}.dim_department d
 
 
 # ============================================================
-# 3. SUBMISSION REPORTING VIEW
+# 5. SUBMISSION REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -164,7 +212,7 @@ LEFT JOIN {GOLD}.dim_underwriter u
 
 
 # ============================================================
-# 4. QUOTE REPORTING VIEW
+# 6. QUOTE REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -175,7 +223,7 @@ FROM {GOLD}.fact_quotes
 
 
 # ============================================================
-# 5. SUBMISSION HISTORY REPORTING VIEW
+# 7. SUBMISSION HISTORY REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -186,7 +234,7 @@ FROM {GOLD}.fact_submission_history
 
 
 # ============================================================
-# 6. MONTHLY POLICY REPORTING VIEW
+# 8. MONTHLY POLICY REPORTING VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -197,7 +245,7 @@ FROM {GOLD}.fact_monthly_policy_report
 
 
 # ============================================================
-# 7. PORTFOLIO SUMMARY VIEW
+# 9. PORTFOLIO SUMMARY VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -213,7 +261,7 @@ GROUP BY status
 
 
 # ============================================================
-# 8. BROKER PERFORMANCE VIEW
+# 10. BROKER PERFORMANCE VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -243,7 +291,7 @@ GROUP BY
 
 
 # ============================================================
-# 9. MONTHLY PREMIUM TREND VIEW
+# 11. MONTHLY PREMIUM TREND VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -267,7 +315,7 @@ GROUP BY
 
 
 # ============================================================
-# 10. CLAIMS SUMMARY VIEW
+# 12. CLAIMS SUMMARY VIEW
 # ============================================================
 
 spark.sql(f"""
@@ -280,19 +328,13 @@ SELECT
     SUM(paid_gbp) AS total_paid_gbp,
     SUM(reserve_gbp) AS total_reserve_gbp,
 
-    SUM(
-        CASE
-            WHEN policy_found = TRUE THEN 1
-            ELSE 0
-        END
-    ) AS matched_policy_claims,
+    COUNT(DISTINCT CASE
+        WHEN policy_found = TRUE THEN claim_id
+    END) AS matched_policy_claims,
 
-    SUM(
-        CASE
-            WHEN policy_found = FALSE THEN 1
-            ELSE 0
-        END
-    ) AS unmatched_policy_claims
+    COUNT(DISTINCT CASE
+        WHEN policy_found = FALSE THEN claim_id
+    END) AS unmatched_policy_claims
 
 FROM {GOLD}.fact_claims
 
@@ -301,10 +343,8 @@ GROUP BY status
 
 
 # ============================================================
-# COMPLETION
+# 13. VERIFY ALL 10 VIEWS
 # ============================================================
-
-print("Power BI Consumption views created successfully.")
 
 VIEW_NAMES = [
     "vw_premium_reporting",
@@ -319,5 +359,32 @@ VIEW_NAMES = [
     "vw_claims_summary"
 ]
 
+existing_views = {
+    row["viewName"]
+    for row in spark.sql(
+        f"SHOW VIEWS IN {CONSUMPTION}"
+    ).collect()
+}
+
+missing_views = [
+    name for name in VIEW_NAMES
+    if name not in existing_views
+]
+
+if missing_views:
+    raise RuntimeError(
+        f"Some Consumption views were not created: {missing_views}"
+    )
+
+print("=" * 60)
+print("CONSUMPTION VIEW CREATION COMPLETED")
+print("=" * 60)
+
 for view_name in VIEW_NAMES:
-    print(f"Created: {CONSUMPTION}.{view_name}")
+    full_name = f"{CONSUMPTION}.{view_name}"
+    row_count = spark.table(full_name).count()
+
+    print(f"VERIFIED: {full_name} | Rows: {row_count}")
+
+print("=" * 60)
+print("All 10 Consumption views created and verified successfully.")
