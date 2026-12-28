@@ -94,3 +94,6 @@ resources:
       libraries:
         - glob:
             include: ./src/insurance_data_platform/silver/history/silver_history.py
+        
+        - glob:
+            include: ./src/insurance_data_platform/silver/staging/silver_staging.py
