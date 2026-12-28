@@ -129,8 +129,8 @@ def dim_country():
 # ============================================================
 
 # 1. FACT PREMIUM TRANSACTIONS
-@dp.materialized_view(name=f"{GOLD}.fct_premium_transactions")
-def fct_premium_transactions():
+@dp.materialized_view(name=f"{GOLD}.fact_premium_transactions")
+def fact_premium_transactions():
     return tsf("premium_transactions").select(
         "txn_id",
         "policy_id",
@@ -153,8 +153,8 @@ def fct_premium_transactions():
 
 
 # 2. FACT CLAIMS
-@dp.materialized_view(name=f"{GOLD}.fct_claims")
-def fct_claims():
+@dp.materialized_view(name=f"{GOLD}.fact_claims")
+def fact_claims():
     return tsf("claims").select(
         "claim_id",
         "policy_id",
@@ -174,8 +174,8 @@ def fct_claims():
 
 
 # 3. FACT QUOTES
-@dp.materialized_view(name=f"{GOLD}.fct_quotes")
-def fct_quotes():
+@dp.materialized_view(name=f"{GOLD}.fact_quotes")
+def fact_quotes():
     return tsf("quotes").select(
         "quote_id",
         "submission_id",
@@ -193,8 +193,8 @@ def fct_quotes():
 
 
 # 4. FACT SUBMISSIONS
-@dp.materialized_view(name=f"{GOLD}.fct_submissions")
-def fct_submissions():
+@dp.materialized_view(name=f"{GOLD}.fact_submissions")
+def fact_submissions():
     return tsf("submissions").select(
         "submission_id",
         "broker_id",
@@ -220,8 +220,8 @@ def fct_submissions():
 
 
 # 5. FACT SUBMISSION HISTORY
-@dp.materialized_view(name=f"{GOLD}.fct_submission_history")
-def fct_submission_history():
+@dp.materialized_view(name=f"{GOLD}.fact_submission_history")
+def fact_submission_history():
     return tsf("submission_history").select(
         "submission_id",
         "stage",
@@ -234,8 +234,8 @@ def fct_submission_history():
 
 
 # 6. FACT MONTHLY POLICY REPORT
-@dp.materialized_view(name=f"{GOLD}.fct_monthly_policy_report")
-def fct_monthly_policy_report():
+@dp.materialized_view(name=f"{GOLD}.fact_monthly_policy_report")
+def fact_monthly_policy_report():
     return tsf("monthly_policy_report").select(
         "policy_id",
         "period",
