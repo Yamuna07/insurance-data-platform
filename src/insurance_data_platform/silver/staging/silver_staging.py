@@ -57,8 +57,11 @@ SCD2_COLUMNS = [
 # ---------------------------------------------------------
 
 def clean_dataframe(df):
+
     for column_name, data_type in df.dtypes:
+
         if data_type == "string":
+
             df = df.withColumn(
                 column_name,
                 F.when(
@@ -76,29 +79,41 @@ def clean_dataframe(df):
 
 def cast_columns(df, table_name):
 
+    # Date columns
     for column_name in DATE_COLUMNS.get(table_name, []):
+
         if column_name in df.columns:
+
             df = df.withColumn(
                 column_name,
                 F.to_date(F.col(column_name))
             )
 
+    # Timestamp columns
     for column_name in TIMESTAMP_COLUMNS.get(table_name, []):
+
         if column_name in df.columns:
+
             df = df.withColumn(
                 column_name,
                 F.to_timestamp(F.col(column_name))
             )
 
+    # Monetary columns
     for column_name in MONEY_COLUMNS.get(table_name, []):
+
         if column_name in df.columns:
+
             df = df.withColumn(
                 column_name,
                 F.col(column_name).cast("decimal(18,2)")
             )
 
+    # Foreign exchange rate
     if table_name == "ref_fx_rates":
+
         if "rate_to_gbp" in df.columns:
+
             df = df.withColumn(
                 "rate_to_gbp",
                 F.col("rate_to_gbp").cast("decimal(18,8)")
@@ -120,6 +135,7 @@ def drop_existing_columns(df, columns_to_drop):
     ]
 
     if existing_columns:
+
         df = df.drop(*existing_columns)
 
     return df
@@ -131,10 +147,14 @@ def drop_existing_columns(df, columns_to_drop):
 
 def prepare_bronze(table_name):
 
-    source_table = f"{CATALOG}.{BRONZE_SCHEMA}.{table_name}"
+    source_table = (
+        f"{CATALOG}.{BRONZE_SCHEMA}.{table_name}"
+    )
 
     df = spark.read.table(source_table)
 
+    # Remove technical columns from valid STG records.
+    # Keep _ingested_at for lineage.
     df = drop_existing_columns(
         df,
         TECHNICAL_COLUMNS
@@ -144,7 +164,6 @@ def prepare_bronze(table_name):
 
     df = cast_columns(df, table_name)
 
-    # _ingested_at is retained for ingestion lineage.
     return df
 
 
@@ -160,12 +179,12 @@ def read_scd2_current(table_name):
 
     df = spark.read.table(source_table)
 
+    # Only current records.
     df = df.filter(
         F.col("is_current") == True
     )
 
-    # STG contains current business records.
-    # SCD2 validity columns remain in the history table.
+    # Remove SCD2 validity columns from current-state STG.
     df = drop_existing_columns(
         df,
         SCD2_COLUMNS
@@ -184,72 +203,96 @@ def read_scd2_current(table_name):
 
 def premium_transaction_data():
 
-    df = prepare_bronze("premium_transactions")
+    source_table = (
+        f"{CATALOG}.{BRONZE_SCHEMA}.premium_transactions"
+    )
 
-    if "transaction_id" not in df.columns:
+    # Read Bronze directly so quarantine can retain
+    # source metadata.
+    df = spark.read.table(source_table)
+
+    if "txn_id" not in df.columns:
+
         raise ValueError(
-            "transaction_id column is missing from premium_transactions"
+            "txn_id column is missing from premium_transactions"
         )
 
-    # Compare business columns only.
-    # Technical ingestion columns do not define a new transaction.
+    # Remove rescued data from the business comparison,
+    # but preserve it in quarantine.
+    df = clean_dataframe(df)
+
+    df = cast_columns(
+        df,
+        "premium_transactions"
+    )
+
+    # Business columns only.
+    # Technical columns do not define a different transaction.
     business_columns = [
         column_name
         for column_name in df.columns
         if not column_name.startswith("_")
     ]
 
-    # Count distinct business versions for each transaction ID.
+    # -----------------------------------------------------
+    # IDENTIFY CONFLICTING TRANSACTION IDS
+    # -----------------------------------------------------
+
     transaction_versions = (
-        df.groupBy("transaction_id")
+        df.groupBy("txn_id")
         .agg(
             F.countDistinct(
                 F.struct(
-                    *[F.col(c) for c in business_columns]
+                    *[
+                        F.col(column_name)
+                        for column_name in business_columns
+                    ]
                 )
             ).alias("distinct_business_versions"),
+
             F.count("*").alias("record_count")
         )
     )
 
-    # Same transaction ID with different business values.
+    # Same txn_id but different business values.
     conflicting_ids = (
         transaction_versions
         .filter(
-            F.col("distinct_business_versions") > 1
+            F.col("txn_id").isNotNull()
+            & (F.col("distinct_business_versions") > 1)
         )
         .select(
-            "transaction_id",
+            "txn_id",
             "distinct_business_versions",
             "record_count"
         )
     )
 
     # -----------------------------------------------------
-    # QUARANTINE: conflicting transaction IDs
+    # QUARANTINE 1: CONFLICTING TRANSACTIONS
     # -----------------------------------------------------
 
     conflicting_records = (
         df.join(
             conflicting_ids,
-            on="transaction_id",
+            on="txn_id",
             how="inner"
         )
         .withColumn(
             "quarantine_reason",
             F.lit(
-                "Same transaction_id has different business values"
+                "Same txn_id has different business values"
             )
         )
     )
 
     # -----------------------------------------------------
-    # QUARANTINE: missing transaction IDs
+    # QUARANTINE 2: MISSING TRANSACTION ID
     # -----------------------------------------------------
 
     null_id_records = (
         df.filter(
-            F.col("transaction_id").isNull()
+            F.col("txn_id").isNull()
         )
         .withColumn(
             "distinct_business_versions",
@@ -261,10 +304,12 @@ def premium_transaction_data():
         )
         .withColumn(
             "quarantine_reason",
-            F.lit("Missing transaction_id")
+            F.lit("Missing txn_id")
         )
     )
 
+    # Combine quarantine records.
+    # Source metadata is retained here.
     quarantine_df = (
         conflicting_records
         .unionByName(
@@ -278,34 +323,42 @@ def premium_transaction_data():
     )
 
     # -----------------------------------------------------
-    # STG: exclude quarantined records
+    # STG: EXCLUDE INVALID TRANSACTIONS
     # -----------------------------------------------------
 
     valid_df = (
         df.filter(
-            F.col("transaction_id").isNotNull()
+            F.col("txn_id").isNotNull()
         )
         .join(
-            conflicting_ids.select("transaction_id"),
-            on="transaction_id",
+            conflicting_ids.select("txn_id"),
+            on="txn_id",
             how="left_anti"
         )
     )
 
     # -----------------------------------------------------
-    # Remove only exact duplicate records for the same ID.
-    # Keep the latest ingestion copy when available.
+    # REMOVE EXACT DUPLICATES ONLY
     # -----------------------------------------------------
 
+    # Compare all business columns.
+    # Different txn_id values are retained.
+    # Different technical metadata does not create
+    # a new business transaction.
+
     duplicate_partition = [
-        F.col(c) for c in business_columns
+        F.col(column_name)
+        for column_name in business_columns
     ]
 
     if "_ingested_at" in valid_df.columns:
+
         dedup_window = (
             Window
             .partitionBy(*duplicate_partition)
-            .orderBy(F.col("_ingested_at").desc_nulls_last())
+            .orderBy(
+                F.col("_ingested_at").desc_nulls_last()
+            )
         )
 
         valid_df = (
@@ -321,9 +374,17 @@ def premium_transaction_data():
         )
 
     else:
+
         valid_df = valid_df.dropDuplicates(
             business_columns
         )
+
+    # Remove technical columns from valid STG.
+    # Keep _ingested_at.
+    valid_df = drop_existing_columns(
+        valid_df,
+        TECHNICAL_COLUMNS
+    )
 
     return valid_df, quarantine_df
 
@@ -336,6 +397,7 @@ def premium_transaction_data():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_policies"
 )
 def stg_policies():
+
     return read_scd2_current("policies")
 
 
@@ -343,6 +405,7 @@ def stg_policies():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_clients"
 )
 def stg_clients():
+
     return read_scd2_current("clients")
 
 
@@ -350,6 +413,7 @@ def stg_clients():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_brokers"
 )
 def stg_brokers():
+
     return read_scd2_current("brokers")
 
 
@@ -357,6 +421,7 @@ def stg_brokers():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_underwriters"
 )
 def stg_underwriters():
+
     return read_scd2_current("underwriters")
 
 
@@ -364,6 +429,7 @@ def stg_underwriters():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_fx_rates"
 )
 def stg_ref_fx_rates():
+
     return read_scd2_current("ref_fx_rates")
 
 
@@ -375,6 +441,7 @@ def stg_ref_fx_rates():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_claims"
 )
 def stg_claims():
+
     return prepare_bronze("claims")
 
 
@@ -382,6 +449,7 @@ def stg_claims():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_quotes"
 )
 def stg_quotes():
+
     return prepare_bronze("quotes")
 
 
@@ -389,6 +457,7 @@ def stg_quotes():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_submissions"
 )
 def stg_submissions():
+
     return prepare_bronze("submissions")
 
 
@@ -396,7 +465,9 @@ def stg_submissions():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_premium_transactions"
 )
 def stg_premium_transactions():
+
     valid_df, _ = premium_transaction_data()
+
     return valid_df
 
 
@@ -404,7 +475,9 @@ def stg_premium_transactions():
     name=f"{CATALOG}.{SILVER_SCHEMA}.quarantine_premium_transactions"
 )
 def quarantine_premium_transactions():
+
     _, quarantine_df = premium_transaction_data()
+
     return quarantine_df
 
 
@@ -412,6 +485,7 @@ def quarantine_premium_transactions():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_submission_history"
 )
 def stg_submission_history():
+
     return prepare_bronze("submission_history")
 
 
@@ -419,6 +493,7 @@ def stg_submission_history():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_monthly_policy_report_legacy"
 )
 def stg_monthly_policy_report_legacy():
+
     return prepare_bronze("monthly_policy_report_legacy")
 
 
@@ -426,6 +501,7 @@ def stg_monthly_policy_report_legacy():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_monthly_policy_report_workbook"
 )
 def stg_monthly_policy_report_workbook():
+
     return prepare_bronze("monthly_policy_report_workbook")
 
 
@@ -433,6 +509,7 @@ def stg_monthly_policy_report_workbook():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_countries"
 )
 def stg_ref_countries():
+
     return prepare_bronze("ref_countries")
 
 
@@ -440,6 +517,7 @@ def stg_ref_countries():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_departments"
 )
 def stg_ref_departments():
+
     return prepare_bronze("ref_departments")
 
 
@@ -447,6 +525,7 @@ def stg_ref_departments():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_industries"
 )
 def stg_ref_industries():
+
     return prepare_bronze("ref_industries")
 
 
@@ -454,6 +533,7 @@ def stg_ref_industries():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_products"
 )
 def stg_ref_products():
+
     return prepare_bronze("ref_products")
 
 
@@ -461,4 +541,5 @@ def stg_ref_products():
     name=f"{CATALOG}.{SILVER_SCHEMA}.stg_ref_stage_map"
 )
 def stg_ref_stage_map():
+
     return prepare_bronze("ref_stage_map")
