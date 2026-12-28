@@ -8,6 +8,7 @@
 # ============================================================
 
 from pyspark import pipelines as dp
+from pyspark.sql import functions as F
 
 CATALOG = "general_insurance_dev"
 GOLD = f"{CATALOG}.gold"
@@ -21,61 +22,46 @@ CONSUMPTION = f"{CATALOG}.consumption"
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_premium_reporting")
 def vw_premium_reporting():
 
-    transactions = spark.read.table(
-        f"{GOLD}.fact_premium_transactions"
-    ).alias("t")
-
-    policies = spark.read.table(
-        f"{GOLD}.dim_policy"
-    ).alias("p")
-
-    brokers = spark.read.table(
-        f"{GOLD}.dim_broker"
-    ).alias("b")
-
-    clients = spark.read.table(
-        f"{GOLD}.dim_client"
-    ).alias("c")
-
-    departments = spark.read.table(
-        f"{GOLD}.dim_department"
-    ).alias("d")
+    t = spark.read.table(f"{GOLD}.fact_premium_transactions").alias("t")
+    p = spark.read.table(f"{GOLD}.dim_policy").alias("p")
+    b = spark.read.table(f"{GOLD}.dim_broker").alias("b")
+    c = spark.read.table(f"{GOLD}.dim_client").alias("c")
+    d = spark.read.table(f"{GOLD}.dim_department").alias("d")
 
     return (
-        transactions
-        .join(policies, dp.col("t.policy_id") == dp.col("p.policy_id"), "left")
-        .join(brokers, dp.col("p.broker_id") == dp.col("b.broker_id"), "left")
-        .join(clients, dp.col("p.client_id") == dp.col("c.client_id"), "left")
-        .join(departments, dp.col("p.department_code") == dp.col("d.department_code"), "left")
-        .select(
-            dp.col("t.txn_id"),
-            dp.col("t.policy_id"),
-            dp.col("t.txn_date"),
-            dp.col("t.txn_type"),
-            dp.col("t.cover_section"),
-            dp.col("t.gross_premium"),
-            dp.col("t.gross_premium_gbp"),
-            dp.col("t.brokerage_amount"),
-            dp.col("t.brokerage_amount_gbp"),
-            dp.col("t.tax"),
-            dp.col("t.tax_gbp"),
-            dp.col("t.currency"),
-            dp.col("t.fx_status"),
-            dp.col("t.txn_date_valid"),
-            dp.col("t.policy_found"),
-            dp.col("t.uniq_trans_head"),
-            dp.col("p.policy_ref"),
-            dp.col("p.status").alias("policy_status"),
-            dp.col("p.inception_date"),
-            dp.col("p.expiry_date"),
-            dp.col("b.broker_id"),
-            dp.col("b.broker_name"),
-            dp.col("c.client_id"),
-            dp.col("c.client_name"),
-            dp.col("d.department_code"),
-            dp.col("d.department_name"),
-            dp.col("d.line_of_business")
-        )
+        t.join(p, F.col("t.policy_id") == F.col("p.policy_id"), "left")
+         .join(b, F.col("p.broker_id") == F.col("b.broker_id"), "left")
+         .join(c, F.col("p.client_id") == F.col("c.client_id"), "left")
+         .join(d, F.col("p.department_code") == F.col("d.department_code"), "left")
+         .select(
+             F.col("t.txn_id"),
+             F.col("t.policy_id"),
+             F.col("t.txn_date"),
+             F.col("t.txn_type"),
+             F.col("t.cover_section"),
+             F.col("t.gross_premium"),
+             F.col("t.gross_premium_gbp"),
+             F.col("t.brokerage_amount"),
+             F.col("t.brokerage_amount_gbp"),
+             F.col("t.tax"),
+             F.col("t.tax_gbp"),
+             F.col("t.currency"),
+             F.col("t.fx_status"),
+             F.col("t.txn_date_valid"),
+             F.col("t.policy_found"),
+             F.col("t.uniq_trans_head"),
+             F.col("p.policy_ref"),
+             F.col("p.status").alias("policy_status"),
+             F.col("p.inception_date"),
+             F.col("p.expiry_date"),
+             F.col("b.broker_id"),
+             F.col("b.broker_name"),
+             F.col("c.client_id"),
+             F.col("c.client_name"),
+             F.col("d.department_code"),
+             F.col("d.department_name"),
+             F.col("d.line_of_business")
+         )
     )
 
 
@@ -86,56 +72,41 @@ def vw_premium_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_claims_reporting")
 def vw_claims_reporting():
 
-    claims = spark.read.table(
-        f"{GOLD}.fact_claims"
-    ).alias("t")
-
-    policies = spark.read.table(
-        f"{GOLD}.dim_policy"
-    ).alias("p")
-
-    brokers = spark.read.table(
-        f"{GOLD}.dim_broker"
-    ).alias("b")
-
-    clients = spark.read.table(
-        f"{GOLD}.dim_client"
-    ).alias("c")
-
-    departments = spark.read.table(
-        f"{GOLD}.dim_department"
-    ).alias("d")
+    t = spark.read.table(f"{GOLD}.fact_claims").alias("t")
+    p = spark.read.table(f"{GOLD}.dim_policy").alias("p")
+    b = spark.read.table(f"{GOLD}.dim_broker").alias("b")
+    c = spark.read.table(f"{GOLD}.dim_client").alias("c")
+    d = spark.read.table(f"{GOLD}.dim_department").alias("d")
 
     return (
-        claims
-        .join(policies, dp.col("t.policy_id") == dp.col("p.policy_id"), "left")
-        .join(brokers, dp.col("p.broker_id") == dp.col("b.broker_id"), "left")
-        .join(clients, dp.col("p.client_id") == dp.col("c.client_id"), "left")
-        .join(departments, dp.col("p.department_code") == dp.col("d.department_code"), "left")
-        .select(
-            dp.col("t.claim_id"),
-            dp.col("t.policy_id"),
-            dp.col("t.loss_date"),
-            dp.col("t.reported_date"),
-            dp.col("t.status").alias("claim_status"),
-            dp.col("t.paid"),
-            dp.col("t.paid_gbp"),
-            dp.col("t.reserve"),
-            dp.col("t.reserve_gbp"),
-            dp.col("t.currency"),
-            dp.col("t.fx_status"),
-            dp.col("t.snapshot_date"),
-            dp.col("t.policy_found"),
-            dp.col("p.policy_ref"),
-            dp.col("p.status").alias("policy_status"),
-            dp.col("b.broker_id"),
-            dp.col("b.broker_name"),
-            dp.col("c.client_id"),
-            dp.col("c.client_name"),
-            dp.col("d.department_code"),
-            dp.col("d.department_name"),
-            dp.col("d.line_of_business")
-        )
+        t.join(p, F.col("t.policy_id") == F.col("p.policy_id"), "left")
+         .join(b, F.col("p.broker_id") == F.col("b.broker_id"), "left")
+         .join(c, F.col("p.client_id") == F.col("c.client_id"), "left")
+         .join(d, F.col("p.department_code") == F.col("d.department_code"), "left")
+         .select(
+             F.col("t.claim_id"),
+             F.col("t.policy_id"),
+             F.col("t.loss_date"),
+             F.col("t.reported_date"),
+             F.col("t.status").alias("claim_status"),
+             F.col("t.paid"),
+             F.col("t.paid_gbp"),
+             F.col("t.reserve"),
+             F.col("t.reserve_gbp"),
+             F.col("t.currency"),
+             F.col("t.fx_status"),
+             F.col("t.snapshot_date"),
+             F.col("t.policy_found"),
+             F.col("p.policy_ref"),
+             F.col("p.status").alias("policy_status"),
+             F.col("b.broker_id"),
+             F.col("b.broker_name"),
+             F.col("c.client_id"),
+             F.col("c.client_name"),
+             F.col("d.department_code"),
+             F.col("d.department_name"),
+             F.col("d.line_of_business")
+         )
     )
 
 
@@ -146,42 +117,36 @@ def vw_claims_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_submission_reporting")
 def vw_submission_reporting():
 
-    submissions = spark.read.table(
-        f"{GOLD}.fact_submissions"
-    ).alias("s")
-
-    underwriters = spark.read.table(
-        f"{GOLD}.dim_underwriter"
-    ).alias("u")
+    s = spark.read.table(f"{GOLD}.fact_submissions").alias("s")
+    u = spark.read.table(f"{GOLD}.dim_underwriter").alias("u")
 
     return (
-        submissions
-        .join(
-            underwriters,
-            dp.col("s.underwriter_id") == dp.col("u.user_id"),
+        s.join(
+            u,
+            F.col("s.underwriter_id") == F.col("u.user_id"),
             "left"
         )
         .select(
-            dp.col("s.submission_id"),
-            dp.col("s.broker_id"),
-            dp.col("s.client_id"),
-            dp.col("s.underwriter_id"),
-            dp.col("s.product_code"),
-            dp.col("s.received_date"),
-            dp.col("s.received_date_valid"),
-            dp.col("s.stage"),
-            dp.col("s.stage_clean"),
-            dp.col("s.stage_mapped"),
-            dp.col("s.requested_limit"),
-            dp.col("s.requested_limit_gbp"),
-            dp.col("s.currency"),
-            dp.col("s.fx_status"),
-            dp.col("s.snapshot_date"),
-            dp.col("s.broker_name"),
-            dp.col("s.client_name"),
-            dp.col("s.user_name").alias("underwriter_name"),
-            dp.col("s.product_name"),
-            dp.col("u.is_active_flag").alias("underwriter_is_active")
+            F.col("s.submission_id"),
+            F.col("s.broker_id"),
+            F.col("s.client_id"),
+            F.col("s.underwriter_id"),
+            F.col("s.product_code"),
+            F.col("s.received_date"),
+            F.col("s.received_date_valid"),
+            F.col("s.stage"),
+            F.col("s.stage_clean"),
+            F.col("s.stage_mapped"),
+            F.col("s.requested_limit"),
+            F.col("s.requested_limit_gbp"),
+            F.col("s.currency"),
+            F.col("s.fx_status"),
+            F.col("s.snapshot_date"),
+            F.col("s.broker_name"),
+            F.col("s.client_name"),
+            F.col("s.user_name").alias("underwriter_name"),
+            F.col("s.product_name"),
+            F.col("u.is_active_flag").alias("underwriter_is_active")
         )
     )
 
@@ -193,9 +158,7 @@ def vw_submission_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_quote_reporting")
 def vw_quote_reporting():
 
-    return spark.read.table(
-        f"{GOLD}.fact_quotes"
-    )
+    return spark.read.table(f"{GOLD}.fact_quotes")
 
 
 # ============================================================
@@ -205,9 +168,7 @@ def vw_quote_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_submission_history_reporting")
 def vw_submission_history_reporting():
 
-    return spark.read.table(
-        f"{GOLD}.fact_submission_history"
-    )
+    return spark.read.table(f"{GOLD}.fact_submission_history")
 
 
 # ============================================================
@@ -217,9 +178,7 @@ def vw_submission_history_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_monthly_policy_reporting")
 def vw_monthly_policy_reporting():
 
-    return spark.read.table(
-        f"{GOLD}.fact_monthly_policy_report"
-    )
+    return spark.read.table(f"{GOLD}.fact_monthly_policy_report")
 
 
 # ============================================================
@@ -229,19 +188,17 @@ def vw_monthly_policy_reporting():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_portfolio_summary")
 def vw_portfolio_summary():
 
-    policies = spark.read.table(
-        f"{GOLD}.dim_policy"
-    )
+    policies = spark.read.table(f"{GOLD}.dim_policy")
 
     return (
         policies
         .groupBy("status")
         .agg(
-            dp.countDistinct("policy_id").alias("total_policies")
+            F.countDistinct("policy_id").alias("total_policies")
         )
         .select(
-            dp.col("status").alias("policy_status"),
-            dp.col("total_policies")
+            F.col("status").alias("policy_status"),
+            F.col("total_policies")
         )
     )
 
@@ -253,43 +210,26 @@ def vw_portfolio_summary():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_broker_performance")
 def vw_broker_performance():
 
-    transactions = spark.read.table(
-        f"{GOLD}.fact_premium_transactions"
-    ).alias("t")
-
-    policies = spark.read.table(
-        f"{GOLD}.dim_policy"
-    ).alias("p")
-
-    brokers = spark.read.table(
-        f"{GOLD}.dim_broker"
-    ).alias("b")
+    t = spark.read.table(f"{GOLD}.fact_premium_transactions").alias("t")
+    p = spark.read.table(f"{GOLD}.dim_policy").alias("p")
+    b = spark.read.table(f"{GOLD}.dim_broker").alias("b")
 
     joined = (
-        transactions
-        .join(
-            policies,
-            dp.col("t.policy_id") == dp.col("p.policy_id"),
-            "left"
-        )
-        .join(
-            brokers,
-            dp.col("p.broker_id") == dp.col("b.broker_id"),
-            "left"
-        )
+        t.join(p, F.col("t.policy_id") == F.col("p.policy_id"), "left")
+         .join(b, F.col("p.broker_id") == F.col("b.broker_id"), "left")
     )
 
     return (
         joined
         .groupBy(
-            dp.coalesce(dp.col("b.broker_id"), dp.lit("UNKNOWN")).alias("broker_id"),
-            dp.coalesce(dp.col("b.broker_name"), dp.lit("Unknown Broker")).alias("broker_name")
+            F.coalesce(F.col("b.broker_id"), F.lit("UNKNOWN")).alias("broker_id"),
+            F.coalesce(F.col("b.broker_name"), F.lit("Unknown Broker")).alias("broker_name")
         )
         .agg(
-            dp.countDistinct("t.txn_id").alias("total_transactions"),
-            dp.sum("t.gross_premium_gbp").alias("total_gross_premium_gbp"),
-            dp.sum("t.brokerage_amount_gbp").alias("total_brokerage_gbp"),
-            dp.sum("t.tax_gbp").alias("total_tax_gbp")
+            F.countDistinct("t.txn_id").alias("total_transactions"),
+            F.sum("t.gross_premium_gbp").alias("total_gross_premium_gbp"),
+            F.sum("t.brokerage_amount_gbp").alias("total_brokerage_gbp"),
+            F.sum("t.tax_gbp").alias("total_tax_gbp")
         )
     )
 
@@ -301,18 +241,16 @@ def vw_broker_performance():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_monthly_premium_trend")
 def vw_monthly_premium_trend():
 
-    monthly = spark.read.table(
-        f"{GOLD}.fact_monthly_policy_report"
-    )
+    monthly = spark.read.table(f"{GOLD}.fact_monthly_policy_report")
 
     return (
         monthly
         .groupBy("period", "origin")
         .agg(
-            dp.count("*").alias("total_records"),
-            dp.countDistinct("policy_id").alias("total_policies"),
-            dp.sum("premium_gbp").alias("total_premium_gbp"),
-            dp.sum("claims_paid_gbp").alias("total_claims_paid_gbp")
+            F.count("*").alias("total_records"),
+            F.countDistinct("policy_id").alias("total_policies"),
+            F.sum("premium_gbp").alias("total_premium_gbp"),
+            F.sum("claims_paid_gbp").alias("total_claims_paid_gbp")
         )
     )
 
@@ -324,30 +262,30 @@ def vw_monthly_premium_trend():
 @dp.materialized_view(name=f"{CONSUMPTION}.vw_claims_summary")
 def vw_claims_summary():
 
-    claims = spark.read.table(
-        f"{GOLD}.fact_claims"
-    )
+    claims = spark.read.table(f"{GOLD}.fact_claims")
 
     return (
         claims
         .groupBy("status")
         .agg(
-            dp.countDistinct("claim_id").alias("total_claims"),
-            dp.sum("paid_gbp").alias("total_paid_gbp"),
-            dp.sum("reserve_gbp").alias("total_reserve_gbp"),
-            dp.countDistinct(
-                dp.when(dp.col("policy_found") == True, dp.col("claim_id"))
+            F.countDistinct("claim_id").alias("total_claims"),
+            F.sum("paid_gbp").alias("total_paid_gbp"),
+            F.sum("reserve_gbp").alias("total_reserve_gbp"),
+
+            F.countDistinct(
+                F.when(F.col("policy_found") == True, F.col("claim_id"))
             ).alias("matched_policy_claims"),
-            dp.countDistinct(
-                dp.when(dp.col("policy_found") == False, dp.col("claim_id"))
+
+            F.countDistinct(
+                F.when(F.col("policy_found") == False, F.col("claim_id"))
             ).alias("unmatched_policy_claims")
         )
         .select(
-            dp.col("status").alias("claim_status"),
-            dp.col("total_claims"),
-            dp.col("total_paid_gbp"),
-            dp.col("total_reserve_gbp"),
-            dp.col("matched_policy_claims"),
-            dp.col("unmatched_policy_claims")
+            F.col("status").alias("claim_status"),
+            F.col("total_claims"),
+            F.col("total_paid_gbp"),
+            F.col("total_reserve_gbp"),
+            F.col("matched_policy_claims"),
+            F.col("unmatched_policy_claims")
         )
     )
