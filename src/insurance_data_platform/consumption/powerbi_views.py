@@ -1,11 +1,13 @@
 
 # ============================================================
-# POWER BI CONSUMPTION VIEWS
-# Creates 10 reporting views for Power BI / Databricks AI-BI.
+# POWER BI CONSUMPTION LAYER
+# Creates 10 Lakeflow Materialized Views
 # Source : Gold layer
 # Target : Consumption schema
-# Execution: Normal Databricks Job (NOT Lakeflow Pipeline)
+# Execution: Lakeflow Pipeline
 # ============================================================
+
+from pyspark import pipelines as dp
 
 CATALOG = "general_insurance_dev"
 GOLD = f"{CATALOG}.gold"
@@ -13,378 +15,339 @@ CONSUMPTION = f"{CATALOG}.consumption"
 
 
 # ============================================================
-# 1. VALIDATE CONSUMPTION SCHEMA
+# 1. PREMIUM REPORTING
 # ============================================================
 
-schema_check = spark.sql(
-    f"SHOW SCHEMAS IN {CATALOG} LIKE 'consumption'"
-).collect()
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_premium_reporting")
+def vw_premium_reporting():
 
-if not schema_check:
-    raise ValueError(
-        f"Schema {CONSUMPTION} does not exist. "
-        "Create it through your infrastructure setup job first."
+    transactions = spark.read.table(
+        f"{GOLD}.fact_premium_transactions"
+    ).alias("t")
+
+    policies = spark.read.table(
+        f"{GOLD}.dim_policy"
+    ).alias("p")
+
+    brokers = spark.read.table(
+        f"{GOLD}.dim_broker"
+    ).alias("b")
+
+    clients = spark.read.table(
+        f"{GOLD}.dim_client"
+    ).alias("c")
+
+    departments = spark.read.table(
+        f"{GOLD}.dim_department"
+    ).alias("d")
+
+    return (
+        transactions
+        .join(policies, dp.col("t.policy_id") == dp.col("p.policy_id"), "left")
+        .join(brokers, dp.col("p.broker_id") == dp.col("b.broker_id"), "left")
+        .join(clients, dp.col("p.client_id") == dp.col("c.client_id"), "left")
+        .join(departments, dp.col("p.department_code") == dp.col("d.department_code"), "left")
+        .select(
+            dp.col("t.txn_id"),
+            dp.col("t.policy_id"),
+            dp.col("t.txn_date"),
+            dp.col("t.txn_type"),
+            dp.col("t.cover_section"),
+            dp.col("t.gross_premium"),
+            dp.col("t.gross_premium_gbp"),
+            dp.col("t.brokerage_amount"),
+            dp.col("t.brokerage_amount_gbp"),
+            dp.col("t.tax"),
+            dp.col("t.tax_gbp"),
+            dp.col("t.currency"),
+            dp.col("t.fx_status"),
+            dp.col("t.txn_date_valid"),
+            dp.col("t.policy_found"),
+            dp.col("t.uniq_trans_head"),
+            dp.col("p.policy_ref"),
+            dp.col("p.status").alias("policy_status"),
+            dp.col("p.inception_date"),
+            dp.col("p.expiry_date"),
+            dp.col("b.broker_id"),
+            dp.col("b.broker_name"),
+            dp.col("c.client_id"),
+            dp.col("c.client_name"),
+            dp.col("d.department_code"),
+            dp.col("d.department_name"),
+            dp.col("d.line_of_business")
+        )
     )
 
-print(f"Validated schema: {CONSUMPTION}")
-
 
 # ============================================================
-# 2. VALIDATE GOLD SOURCE TABLES
+# 2. CLAIMS REPORTING
 # ============================================================
 
-SOURCE_TABLES = [
-    "fact_premium_transactions",
-    "fact_claims",
-    "fact_submissions",
-    "fact_quotes",
-    "fact_submission_history",
-    "fact_monthly_policy_report",
-    "dim_policy",
-    "dim_broker",
-    "dim_client",
-    "dim_department",
-    "dim_underwriter"
-]
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_claims_reporting")
+def vw_claims_reporting():
 
-missing_tables = [
-    table_name
-    for table_name in SOURCE_TABLES
-    if not spark.catalog.tableExists(f"{GOLD}.{table_name}")
-]
+    claims = spark.read.table(
+        f"{GOLD}.fact_claims"
+    ).alias("t")
 
-if missing_tables:
-    raise ValueError(
-        f"Missing Gold tables: {missing_tables}. "
-        "Run the Gold pipeline successfully before Consumption."
+    policies = spark.read.table(
+        f"{GOLD}.dim_policy"
+    ).alias("p")
+
+    brokers = spark.read.table(
+        f"{GOLD}.dim_broker"
+    ).alias("b")
+
+    clients = spark.read.table(
+        f"{GOLD}.dim_client"
+    ).alias("c")
+
+    departments = spark.read.table(
+        f"{GOLD}.dim_department"
+    ).alias("d")
+
+    return (
+        claims
+        .join(policies, dp.col("t.policy_id") == dp.col("p.policy_id"), "left")
+        .join(brokers, dp.col("p.broker_id") == dp.col("b.broker_id"), "left")
+        .join(clients, dp.col("p.client_id") == dp.col("c.client_id"), "left")
+        .join(departments, dp.col("p.department_code") == dp.col("d.department_code"), "left")
+        .select(
+            dp.col("t.claim_id"),
+            dp.col("t.policy_id"),
+            dp.col("t.loss_date"),
+            dp.col("t.reported_date"),
+            dp.col("t.status").alias("claim_status"),
+            dp.col("t.paid"),
+            dp.col("t.paid_gbp"),
+            dp.col("t.reserve"),
+            dp.col("t.reserve_gbp"),
+            dp.col("t.currency"),
+            dp.col("t.fx_status"),
+            dp.col("t.snapshot_date"),
+            dp.col("t.policy_found"),
+            dp.col("p.policy_ref"),
+            dp.col("p.status").alias("policy_status"),
+            dp.col("b.broker_id"),
+            dp.col("b.broker_name"),
+            dp.col("c.client_id"),
+            dp.col("c.client_name"),
+            dp.col("d.department_code"),
+            dp.col("d.department_name"),
+            dp.col("d.line_of_business")
+        )
     )
 
-print("All required Gold source tables are available.")
-
 
 # ============================================================
-# 3. PREMIUM REPORTING VIEW
+# 3. SUBMISSION REPORTING
 # ============================================================
 
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_premium_reporting AS
-SELECT
-    t.txn_id,
-    t.policy_id,
-    t.txn_date,
-    t.txn_type,
-    t.cover_section,
-
-    t.gross_premium,
-    t.gross_premium_gbp,
-    t.brokerage_amount,
-    t.brokerage_amount_gbp,
-    t.tax,
-    t.tax_gbp,
-
-    t.currency,
-    t.fx_status,
-    t.txn_date_valid,
-    t.policy_found,
-    t.uniq_trans_head,
-
-    p.policy_ref,
-    p.status AS policy_status,
-    p.inception_date,
-    p.expiry_date,
-
-    b.broker_id,
-    b.broker_name,
-
-    c.client_id,
-    c.client_name,
-
-    d.department_code,
-    d.department_name,
-    d.line_of_business
-
-FROM {GOLD}.fact_premium_transactions t
-
-LEFT JOIN {GOLD}.dim_policy p
-    ON t.policy_id = p.policy_id
-
-LEFT JOIN {GOLD}.dim_broker b
-    ON p.broker_id = b.broker_id
-
-LEFT JOIN {GOLD}.dim_client c
-    ON p.client_id = c.client_id
-
-LEFT JOIN {GOLD}.dim_department d
-    ON p.department_code = d.department_code
-""")
-
-
-# ============================================================
-# 4. CLAIMS REPORTING VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_claims_reporting AS
-SELECT
-    t.claim_id,
-    t.policy_id,
-    t.loss_date,
-    t.reported_date,
-    t.status AS claim_status,
-
-    t.paid,
-    t.paid_gbp,
-    t.reserve,
-    t.reserve_gbp,
-
-    t.currency,
-    t.fx_status,
-    t.snapshot_date,
-    t.policy_found,
-
-    p.policy_ref,
-    p.status AS policy_status,
-
-    b.broker_id,
-    b.broker_name,
-
-    c.client_id,
-    c.client_name,
-
-    d.department_code,
-    d.department_name,
-    d.line_of_business
-
-FROM {GOLD}.fact_claims t
-
-LEFT JOIN {GOLD}.dim_policy p
-    ON t.policy_id = p.policy_id
-
-LEFT JOIN {GOLD}.dim_broker b
-    ON p.broker_id = b.broker_id
-
-LEFT JOIN {GOLD}.dim_client c
-    ON p.client_id = c.client_id
-
-LEFT JOIN {GOLD}.dim_department d
-    ON p.department_code = d.department_code
-""")
-
-
-# ============================================================
-# 5. SUBMISSION REPORTING VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_submission_reporting AS
-SELECT
-    s.submission_id,
-    s.broker_id,
-    s.client_id,
-    s.underwriter_id,
-    s.product_code,
-
-    s.received_date,
-    s.received_date_valid,
-
-    s.stage,
-    s.stage_clean,
-    s.stage_mapped,
-
-    s.requested_limit,
-    s.requested_limit_gbp,
-    s.currency,
-    s.fx_status,
-    s.snapshot_date,
-
-    s.broker_name,
-    s.client_name,
-    s.user_name AS underwriter_name,
-    s.product_name,
-
-    u.is_active_flag AS underwriter_is_active
-
-FROM {GOLD}.fact_submissions s
-
-LEFT JOIN {GOLD}.dim_underwriter u
-    ON s.underwriter_id = u.user_id
-""")
-
-
-# ============================================================
-# 6. QUOTE REPORTING VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_quote_reporting AS
-SELECT *
-FROM {GOLD}.fact_quotes
-""")
-
-
-# ============================================================
-# 7. SUBMISSION HISTORY REPORTING VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_submission_history_reporting AS
-SELECT *
-FROM {GOLD}.fact_submission_history
-""")
-
-
-# ============================================================
-# 8. MONTHLY POLICY REPORTING VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_monthly_policy_reporting AS
-SELECT *
-FROM {GOLD}.fact_monthly_policy_report
-""")
-
-
-# ============================================================
-# 9. PORTFOLIO SUMMARY VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_portfolio_summary AS
-SELECT
-    status AS policy_status,
-    COUNT(DISTINCT policy_id) AS total_policies
-
-FROM {GOLD}.dim_policy
-
-GROUP BY status
-""")
-
-
-# ============================================================
-# 10. BROKER PERFORMANCE VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_broker_performance AS
-SELECT
-    COALESCE(b.broker_id, 'UNKNOWN') AS broker_id,
-    COALESCE(b.broker_name, 'Unknown Broker') AS broker_name,
-
-    COUNT(DISTINCT t.txn_id) AS total_transactions,
-
-    SUM(t.gross_premium_gbp) AS total_gross_premium_gbp,
-    SUM(t.brokerage_amount_gbp) AS total_brokerage_gbp,
-    SUM(t.tax_gbp) AS total_tax_gbp
-
-FROM {GOLD}.fact_premium_transactions t
-
-LEFT JOIN {GOLD}.dim_policy p
-    ON t.policy_id = p.policy_id
-
-LEFT JOIN {GOLD}.dim_broker b
-    ON p.broker_id = b.broker_id
-
-GROUP BY
-    COALESCE(b.broker_id, 'UNKNOWN'),
-    COALESCE(b.broker_name, 'Unknown Broker')
-""")
-
-
-# ============================================================
-# 11. MONTHLY PREMIUM TREND VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_monthly_premium_trend AS
-SELECT
-    period,
-    origin,
-
-    COUNT(*) AS total_records,
-    COUNT(DISTINCT policy_id) AS total_policies,
-
-    SUM(premium_gbp) AS total_premium_gbp,
-    SUM(claims_paid_gbp) AS total_claims_paid_gbp
-
-FROM {GOLD}.fact_monthly_policy_report
-
-GROUP BY
-    period,
-    origin
-""")
-
-
-# ============================================================
-# 12. CLAIMS SUMMARY VIEW
-# ============================================================
-
-spark.sql(f"""
-CREATE OR REPLACE VIEW {CONSUMPTION}.vw_claims_summary AS
-SELECT
-    status AS claim_status,
-
-    COUNT(DISTINCT claim_id) AS total_claims,
-
-    SUM(paid_gbp) AS total_paid_gbp,
-    SUM(reserve_gbp) AS total_reserve_gbp,
-
-    COUNT(DISTINCT CASE
-        WHEN policy_found = TRUE THEN claim_id
-    END) AS matched_policy_claims,
-
-    COUNT(DISTINCT CASE
-        WHEN policy_found = FALSE THEN claim_id
-    END) AS unmatched_policy_claims
-
-FROM {GOLD}.fact_claims
-
-GROUP BY status
-""")
-
-
-# ============================================================
-# 13. VERIFY ALL 10 VIEWS
-# ============================================================
-
-VIEW_NAMES = [
-    "vw_premium_reporting",
-    "vw_claims_reporting",
-    "vw_submission_reporting",
-    "vw_quote_reporting",
-    "vw_submission_history_reporting",
-    "vw_monthly_policy_reporting",
-    "vw_portfolio_summary",
-    "vw_broker_performance",
-    "vw_monthly_premium_trend",
-    "vw_claims_summary"
-]
-
-existing_views = {
-    row["viewName"]
-    for row in spark.sql(
-        f"SHOW VIEWS IN {CONSUMPTION}"
-    ).collect()
-}
-
-missing_views = [
-    name for name in VIEW_NAMES
-    if name not in existing_views
-]
-
-if missing_views:
-    raise RuntimeError(
-        f"Some Consumption views were not created: {missing_views}"
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_submission_reporting")
+def vw_submission_reporting():
+
+    submissions = spark.read.table(
+        f"{GOLD}.fact_submissions"
+    ).alias("s")
+
+    underwriters = spark.read.table(
+        f"{GOLD}.dim_underwriter"
+    ).alias("u")
+
+    return (
+        submissions
+        .join(
+            underwriters,
+            dp.col("s.underwriter_id") == dp.col("u.user_id"),
+            "left"
+        )
+        .select(
+            dp.col("s.submission_id"),
+            dp.col("s.broker_id"),
+            dp.col("s.client_id"),
+            dp.col("s.underwriter_id"),
+            dp.col("s.product_code"),
+            dp.col("s.received_date"),
+            dp.col("s.received_date_valid"),
+            dp.col("s.stage"),
+            dp.col("s.stage_clean"),
+            dp.col("s.stage_mapped"),
+            dp.col("s.requested_limit"),
+            dp.col("s.requested_limit_gbp"),
+            dp.col("s.currency"),
+            dp.col("s.fx_status"),
+            dp.col("s.snapshot_date"),
+            dp.col("s.broker_name"),
+            dp.col("s.client_name"),
+            dp.col("s.user_name").alias("underwriter_name"),
+            dp.col("s.product_name"),
+            dp.col("u.is_active_flag").alias("underwriter_is_active")
+        )
     )
 
-print("=" * 60)
-print("CONSUMPTION VIEW CREATION COMPLETED")
-print("=" * 60)
 
-for view_name in VIEW_NAMES:
-    full_name = f"{CONSUMPTION}.{view_name}"
-    row_count = spark.table(full_name).count()
+# ============================================================
+# 4. QUOTE REPORTING
+# ============================================================
 
-    print(f"VERIFIED: {full_name} | Rows: {row_count}")
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_quote_reporting")
+def vw_quote_reporting():
 
-print("=" * 60)
-print("All 10 Consumption views created and verified successfully.")
+    return spark.read.table(
+        f"{GOLD}.fact_quotes"
+    )
+
+
+# ============================================================
+# 5. SUBMISSION HISTORY REPORTING
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_submission_history_reporting")
+def vw_submission_history_reporting():
+
+    return spark.read.table(
+        f"{GOLD}.fact_submission_history"
+    )
+
+
+# ============================================================
+# 6. MONTHLY POLICY REPORTING
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_monthly_policy_reporting")
+def vw_monthly_policy_reporting():
+
+    return spark.read.table(
+        f"{GOLD}.fact_monthly_policy_report"
+    )
+
+
+# ============================================================
+# 7. PORTFOLIO SUMMARY
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_portfolio_summary")
+def vw_portfolio_summary():
+
+    policies = spark.read.table(
+        f"{GOLD}.dim_policy"
+    )
+
+    return (
+        policies
+        .groupBy("status")
+        .agg(
+            dp.countDistinct("policy_id").alias("total_policies")
+        )
+        .select(
+            dp.col("status").alias("policy_status"),
+            dp.col("total_policies")
+        )
+    )
+
+
+# ============================================================
+# 8. BROKER PERFORMANCE
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_broker_performance")
+def vw_broker_performance():
+
+    transactions = spark.read.table(
+        f"{GOLD}.fact_premium_transactions"
+    ).alias("t")
+
+    policies = spark.read.table(
+        f"{GOLD}.dim_policy"
+    ).alias("p")
+
+    brokers = spark.read.table(
+        f"{GOLD}.dim_broker"
+    ).alias("b")
+
+    joined = (
+        transactions
+        .join(
+            policies,
+            dp.col("t.policy_id") == dp.col("p.policy_id"),
+            "left"
+        )
+        .join(
+            brokers,
+            dp.col("p.broker_id") == dp.col("b.broker_id"),
+            "left"
+        )
+    )
+
+    return (
+        joined
+        .groupBy(
+            dp.coalesce(dp.col("b.broker_id"), dp.lit("UNKNOWN")).alias("broker_id"),
+            dp.coalesce(dp.col("b.broker_name"), dp.lit("Unknown Broker")).alias("broker_name")
+        )
+        .agg(
+            dp.countDistinct("t.txn_id").alias("total_transactions"),
+            dp.sum("t.gross_premium_gbp").alias("total_gross_premium_gbp"),
+            dp.sum("t.brokerage_amount_gbp").alias("total_brokerage_gbp"),
+            dp.sum("t.tax_gbp").alias("total_tax_gbp")
+        )
+    )
+
+
+# ============================================================
+# 9. MONTHLY PREMIUM TREND
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_monthly_premium_trend")
+def vw_monthly_premium_trend():
+
+    monthly = spark.read.table(
+        f"{GOLD}.fact_monthly_policy_report"
+    )
+
+    return (
+        monthly
+        .groupBy("period", "origin")
+        .agg(
+            dp.count("*").alias("total_records"),
+            dp.countDistinct("policy_id").alias("total_policies"),
+            dp.sum("premium_gbp").alias("total_premium_gbp"),
+            dp.sum("claims_paid_gbp").alias("total_claims_paid_gbp")
+        )
+    )
+
+
+# ============================================================
+# 10. CLAIMS SUMMARY
+# ============================================================
+
+@dp.materialized_view(name=f"{CONSUMPTION}.vw_claims_summary")
+def vw_claims_summary():
+
+    claims = spark.read.table(
+        f"{GOLD}.fact_claims"
+    )
+
+    return (
+        claims
+        .groupBy("status")
+        .agg(
+            dp.countDistinct("claim_id").alias("total_claims"),
+            dp.sum("paid_gbp").alias("total_paid_gbp"),
+            dp.sum("reserve_gbp").alias("total_reserve_gbp"),
+            dp.countDistinct(
+                dp.when(dp.col("policy_found") == True, dp.col("claim_id"))
+            ).alias("matched_policy_claims"),
+            dp.countDistinct(
+                dp.when(dp.col("policy_found") == False, dp.col("claim_id"))
+            ).alias("unmatched_policy_claims")
+        )
+        .select(
+            dp.col("status").alias("claim_status"),
+            dp.col("total_claims"),
+            dp.col("total_paid_gbp"),
+            dp.col("total_reserve_gbp"),
+            dp.col("matched_policy_claims"),
+            dp.col("unmatched_policy_claims")
+        )
+    )
